@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flood Router</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --glass: 0.70;            /* panel opacity: 0.70 = 30% see-through. Lower = more transparent */
+    --ink: #0f172a;           /* main text (dark) */
+    --ink-soft: #475569;      /* secondary text */
+    --dark: #1e293b;          /* buttons / accents (dark shade) */
+    --line: rgba(15,23,42,.14);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin:0; font-family: system-ui, Segoe UI, sans-serif; color: var(--ink); background:#1b1f27; }
+  #map { position:fixed; inset:0; }
+
+  /* ---- white glossy glass panel floating over the map ---- */
+  aside {
+    position:fixed; top:14px; left:14px; bottom:14px; width:370px; max-width:calc(100% - 28px);
+    z-index:1000; overflow-y:auto; padding:16px; border-radius:22px;
+    background: linear-gradient(160deg,
+      rgba(255,255,255, calc(var(--glass) + .12)) 0%,
+      rgba(255,255,255, var(--glass)) 45%,
+      rgba(255,255,255, calc(var(--glass) - .08)) 100%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid rgba(255,255,255,.75);
+    box-shadow: 0 12px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.95), inset 0 -1px 0 rgba(255,255,255,.35);
+  }
+  aside::before {            /* glossy highlight across the top */
+    content:""; position:absolute; left:0; right:0; top:0; height:90px; border-radius:22px 22px 0 0;
+    background: linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,0)); pointer-events:none;
+  }
+  aside > * { position:relative; }
+  h1 { font-size:19px; margin:0 0 2px; color:var(--ink); }
+  .sub { color:var(--ink-soft); font-size:12px; margin-bottom:12px; }
+  .card { background: rgba(255,255,255,.45); border:1px solid rgba(255,255,255,.7);
+          border-radius:14px; padding:11px; margin-bottom:10px;
+          box-shadow: 0 1px 2px rgba(15,23,42,.08), inset 0 1px 0 rgba(255,255,255,.8); }
+  .card h3 { margin:0 0 7px; font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--ink-soft); }
+  select, input[type=range], button { width:100%; font:inherit; }
+  select { padding:7px 9px; border-radius:9px; border:1px solid var(--line);
+           background: rgba(255,255,255,.75); color:var(--ink); }
+  input[type=range] { accent-color: var(--dark); }
+  button { padding:8px 10px; border-radius:10px; border:0; margin-top:6px; cursor:pointer; font-weight:600;
+           background: linear-gradient(180deg, #334155, #1e293b); color:#f8fafc;
+           box-shadow: 0 2px 6px rgba(15,23,42,.35), inset 0 1px 0 rgba(255,255,255,.25); }
+  button:hover { background: linear-gradient(180deg, #1e293b, #0f172a); }
+  table { width:100%; border-collapse:collapse; font-size:13px; color:var(--ink); }
+  td, th { padding:5px 3px; text-align:left; border-bottom:1px solid var(--line); }
+  th { color:var(--ink-soft); font-weight:600; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px;
+         filter: brightness(.62) saturate(1.1); }           /* darker shade of each vehicle colour */
+  .legend span { display:inline-block; margin-right:10px; font-size:12px; color:var(--ink-soft); }
+  .legend i { display:inline-block; width:14px; height:4px; margin-right:4px; vertical-align:middle; border-radius:2px; }
+  #stats, #hint { font-size:13px; color:var(--ink-soft); line-height:1.5; }
+  #stats b, #hint b { color:var(--ink); }
+  #err { color:#92400e; font-size:13px; }
+  .lbl { display:block; font-size:12px; font-weight:600; margin:8px 0 4px; color:var(--ink-soft); }
+  #gps { width:100%; margin:6px 0 0; }
+  .osm-dark { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6); }  /* dark map */
+  .flood-glass { filter: drop-shadow(0 0 2px rgba(255,255,255,.7)); }   /* soft glassy edge on the flood */
+  .leaflet-control-layers, .leaflet-bar a { border-radius:10px; }
+  @media (max-width:760px) {
+    aside { top:auto; left:10px; right:10px; bottom:10px; width:auto; max-height:46vh; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Flood Router</h1>
+  <div class="sub">Islamabad / Rawalpindi · flood extent + A* routing per vehicle</div>
+
+  <div class="card"><h3>1. Flood scenario (dummy rainfall)</h3>
+    <select id="scen"></select>
+    <div style="margin-top:8px;font-size:13px">Water rise above stream bed: <b id="riseTxt"></b> m</div>
+    <input type="range" id="rise" min="0.1" max="8" step="0.1" value="1.5">
+    <div id="stats"></div>
+  </div>
+
+  <div class="card"><h3>2. Vehicle (for the blocked-road layer)</h3>
+    <select id="veh"></select>
+    <div class="legend" style="margin-top:8px">
+      <span><i style="background:#9f1239"></i>blocked</span>
+      <span><i style="background:#b45309"></i>wet but passable</span>
+    </div>
+  </div>
+
+  <div class="card"><h3>3. Route</h3>
+    <label class="lbl">From (current location)</label>
+    <select id="from"></select>
+    <button id="gps" type="button">📍 Use my GPS location</button>
+    <label class="lbl">To (destination)</label>
+    <select id="to"></select>
+    <div id="hint">Pick two places, or click the map to set a custom start and end.</div>
+    <table id="tbl" style="margin-top:8px"></table>
+    <button id="chartBtn">Open comparison chart (PNG)</button>
+    <div id="err"></div>
+  </div>
+</aside>
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let map, floodLayer, blockedLayer, routeLayer, startM, endM, start = null, end = null, vehicles = [], places = [];
+
+async function api(url) {
+  const r = await fetch(url), j = await r.json();
+  if (!r.ok) { $('err').textContent = j.error || 'request failed'; throw j; }
+  $('err').textContent = ''; return j;
+}
+const rise = () => (+$('rise').value).toFixed(2);
+
+async function init() {
+  const info = await api('/api/info');
+  const [bs, bw, bn, be] = info.bounds;      // south, west, north, east
+  map = L.map('map', { zoomControl: false }).fitBounds([[bs, bw], [bn, be]],
+    { paddingTopLeft: [window.innerWidth > 760 ? 410 : 10, 20] });   // keep the data clear of the panel
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+  // Same free OpenStreetMap tiles twice: one darkened with a CSS filter (no API key needed), one normal
+  const osm = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  const dark = L.tileLayer(osm, { maxZoom: 19, className: 'osm-dark',
+    attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+  const street = L.tileLayer(osm, { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' });
+  L.control.layers({ 'Dark map': dark, 'Street map': street }, null, { position: 'topright' }).addTo(map);
+  blockedLayer = L.layerGroup().addTo(map); routeLayer = L.layerGroup().addTo(map);
+  window._bounds = info.bounds;
+
+  vehicles = await api('/api/dummy/vehicles');
+  $('veh').innerHTML = vehicles.map(v =>
+    `<option value="${v.vehicle}">${v.vehicle} (max water ${v.max_depth_m} m, min road ${v.min_width_m} m)</option>`).join('');
+  $('veh').value = 'sedan';
+
+  const sc = await api('/api/dummy/flood-data');
+  $('scen').innerHTML = sc.map(s =>
+    `<option value="${s.water_rise_m}">${s.scenario}: ${s.rainfall_mm} mm rain → rise ${s.water_rise_m} m</option>`).join('');
+  $('scen').value = 1.5;
+
+  // dummy places API -> the From / To dropdowns
+  places = await api('/api/dummy/places');
+  const opts = places.map((p, i) => `<option value="${i}">${p.place}</option>`).join('');
+  $('from').innerHTML = '<option value="gps" hidden>Custom / GPS point</option>' + opts;
+  $('to').innerHTML = '<option value="map" hidden>Custom point</option>' + opts;
+  $('from').value = places.findIndex(p => p.place.startsWith('I-8'));
+  $('to').value = places.findIndex(p => p.place === 'E-11');
+  fromTo();
+
+  map.on('click', e => {
+    if (!start || (start && end)) { start = e.latlng; end = null; $('from').value = 'gps'; $('to').value = 'map'; }
+    else { end = e.latlng; $('to').value = 'map'; }
+    marks(); refresh();
+  });
+}
+
+function fromTo() {
+  const a = places[$('from').value], b = places[$('to').value];
+  if (a) start = L.latLng(a.lat, a.lon);
+  if (b) end = L.latLng(b.lat, b.lon);
+  marks(); map.fitBounds(L.latLngBounds([start, end]),
+    { paddingTopLeft: [window.innerWidth > 760 ? 420 : 20, 40], paddingBottomRight: [40, 40], maxZoom: 14 });
+  refresh();
+}
+
+$('from').onchange = $('to').onchange = fromTo;
+$('gps').onclick = () => {
+  if (!navigator.geolocation) { $('err').textContent = 'GPS not available in this browser'; return; }
+  navigator.geolocation.getCurrentPosition(p => {
+    start = L.latLng(p.coords.latitude, p.coords.longitude); $('from').value = 'gps';
+    marks(); refresh();
+  }, () => { $('err').textContent = 'Could not get your location (allow location access)'; });
+};
+
+function marks() {
+  if (startM) map.removeLayer(startM); if (endM) map.removeLayer(endM);
+  if (start) startM = L.marker(start).addTo(map).bindTooltip('start');
+  if (end) endM = L.marker(end).addTo(map).bindTooltip('end');
+}
+
+async function refresh() {
+  $('riseTxt').textContent = rise();
+  const b = window._bounds;
+  if (floodLayer) map.removeLayer(floodLayer);
+  floodLayer = L.imageOverlay('/api/flood.png?rise=' + rise() + '&t=' + Date.now(),
+    [[b[0], b[1]], [b[2], b[3]]], { opacity: 1, className: 'flood-glass' }).addTo(map);
+
+  const f = await api('/api/flood?rise=' + rise());
+  $('stats').innerHTML = `Flooded area <b>${f.flooded_area_km2} km²</b> · max depth <b>${f.max_depth_m} m</b><br>` +
+    `Flooded road segments: <b>${f.flooded_roads}</b>`;
+
+  const v = $('veh').value;
+  const bl = await api(`/api/blocked?rise=${rise()}&vehicle=${v}`);
+  blockedLayer.clearLayers();
+  L.geoJSON(bl, { style: ft => ({ color: ft.properties.status === 'blocked' ? '#e11d48' : '#f59e0b', weight: 4 }),
+    onEachFeature: (ft, l) => l.bindTooltip(`${ft.properties.name || 'road'} · water ${ft.properties.depth} m`) })
+    .addTo(blockedLayer);
+
+  routeLayer.clearLayers(); $('tbl').innerHTML = '';
+  if (!(start && end)) return;
+  const q = `rise=${rise()}&start_lat=${start.lat}&start_lon=${start.lng}&end_lat=${end.lat}&end_lon=${end.lng}`;
+  const c = await api('/api/compare?' + q);
+  const color = Object.fromEntries(vehicles.map(x => [x.vehicle, x.color]));
+  c.routes.forEach(r => { if (r.found) L.geoJSON(r.geojson, { style: { color: color[r.vehicle],
+      weight: r.vehicle === v ? 7 : 4, opacity: 0.9 } }).bindTooltip(r.vehicle).addTo(routeLayer); });
+  $('tbl').innerHTML = '<tr><th>Vehicle</th><th>km</th><th>min</th><th>water m</th></tr>' + c.table.map(r =>
+    `<tr><td><span class="dot" style="background:${color[r.vehicle]}"></span>${r.vehicle}</td>` +
+    (r.found ? `<td>${r.distance_km}</td><td>${r.time_min}</td><td>${r.max_water_m}</td>`
+             : `<td colspan="3">no route</td>`) + '</tr>').join('');
+  $('chartBtn').onclick = () => window.open('/api/chart.png?' + q);
+}
+
+$('rise').oninput = () => { $('riseTxt').textContent = rise(); };
+$('rise').onchange = refresh;
+$('veh').onchange = refresh;
+$('scen').onchange = () => { $('rise').value = $('scen').value; refresh(); };
+init();
+</script>
+</body>
+</html>

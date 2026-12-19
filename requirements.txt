@@ -1,0 +1,13 @@
+flask
+numpy
+pandas
+matplotlib
+scipy
+shapely>=2
+pyproj
+geopandas
+sqlalchemy
+geoalchemy2
+psycopg2-binary
+osmnx
+pyogrio

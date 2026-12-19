@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.tif
+*.aux*
+*.gpkg
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+*.qgz
+*.qgs
+.env
+terminacmd.txt
+Flood_Router.ipynb
